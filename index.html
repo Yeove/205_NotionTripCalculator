@@ -1318,7 +1318,7 @@ footer {
     field.setAttribute('autocomplete', 'off');
     field.setAttribute('aria-label', ower.name + ' owes ' + payer.name);
     field.dataset.pair = pairKey(payer.key, ower.key);
-    field.value = cells[field.dataset.pair] || '';
+    field.value = registerText(cells[field.dataset.pair] || '', true);
 
     wrap.appendChild(mark);
     wrap.appendChild(field);
@@ -3120,9 +3120,75 @@ footer {
   });
 
   // Stay quiet while a box is being typed in; check it once focus leaves.
+  /* ---------- cash-register typing ----------
+     Digits fill an amount box from the right, so 5432 reads 54.32 and one
+     more 1 makes it 543.21. A + starts the next amount in a running total.
+     A pasted number keeps its own decimal point: 12.5 stays 12.50.        */
+
+  var MAX_DIGITS = 9;   // $9,999,999.99 a box is plenty for one trip
+
+  function centsText(cents) {
+    var whole = Math.floor(cents / 100), part = String(cents % 100);
+    return whole.toLocaleString('en-CA') + '.' + (part.length < 2 ? '0' + part : part);
+  }
+
+  // Each amount in the box, as cents. Typed amounts are read as digits only;
+  // pasted ones are read as written.
+  function registerParts(raw, pasted) {
+    var text = raw.replace(/[^\d+.]/g, '').replace(/\++/g, '+').replace(/^\+/, '');
+    var segments = text.split('+'), parts = [], open = false;
+    segments.forEach(function (part, i) {
+      var cents;
+      if (pasted && part.indexOf('.') >= 0) {
+        var value = Number(part.replace(/\.(?=.*\.)/g, ''));
+        cents = isFinite(value) ? Math.min(toCents(value), 999999999) : 0;
+      } else {
+        var digits = part.replace(/\D/g, '').replace(/^0+/, '').slice(0, MAX_DIGITS);
+        cents = digits ? Number(digits) * (pasted ? 100 : 1) : 0;
+      }
+      // A zero amount backspaced away drops out; at the end it leaves the
+      // + in place, ready for the next digit.
+      if (cents) { parts.push(cents); }
+      else if (i === segments.length - 1 && i > 0) { open = true; }
+    });
+    return { parts: parts, open: open && parts.length > 0 };
+  }
+
+  function registerText(raw, pasted) {
+    var read = registerParts(raw, pasted);
+    return read.parts.map(centsText).join(' + ') + (read.open ? ' +' : '');
+  }
+
+  // Digits and pluses after the caret, so the caret lands in the same
+  // place once commas and the decimal point have been redrawn around it.
+  function tailCount(text, from) {
+    return (text.slice(from).match(/[\d+]/g) || []).length;
+  }
+  function caretFor(text, tail) {
+    if (!tail) { return text.length; }
+    var seen = 0;
+    for (var i = text.length - 1; i >= 0; i--) {
+      if (/[\d+]/.test(text.charAt(i)) && ++seen === tail) { return i; }
+    }
+    return 0;
+  }
+
+  function formatAmountField(field, pasted) {
+    var raw = field.value;
+    var tail = tailCount(raw, field.selectionEnd == null ? raw.length : field.selectionEnd);
+    var text = registerText(raw, pasted);
+    if (text === raw) { return; }
+    field.value = text;
+    if (document.activeElement === field) {
+      var at = pasted ? text.length : caretFor(text, Math.min(tail, tailCount(text, 0)));
+      field.setSelectionRange(at, at);
+    }
+  }
+
   grid.addEventListener('input', function (event) {
     var field = event.target;
     if (!field.classList.contains('amount')) { return; }
+    if (!event.isComposing) { formatAmountField(field, event.inputType === 'insertFromPaste' || event.inputType === 'insertFromDrop'); }
     cells[field.dataset.pair] = field.value;
     error.hidden = true;
     checkCell(field.closest('.cell'), false);
