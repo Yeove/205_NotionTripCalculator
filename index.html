@@ -1083,7 +1083,15 @@ footer {
 
     var payments = [];
     groups.forEach(function (group) { payments = payments.concat(settleGroup(group)); });
-    payments.sort(function (a, b) { return b.amount - a.amount || a.from.localeCompare(b.from); });
+    // Grouped by who is being paid, the person receiving the most first,
+    // so everyone paying the same person reads as one block; within a
+    // block, biggest payment first.
+    var received = {};
+    payments.forEach(function (pay) { received[pay.to] = (received[pay.to] || 0) + pay.amount; });
+    payments.sort(function (a, b) {
+      return received[b.to] - received[a.to] || a.to.localeCompare(b.to) ||
+             b.amount - a.amount || a.from.localeCompare(b.from);
+    });
     return { payments: payments };
   }
 
