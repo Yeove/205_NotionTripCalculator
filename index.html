@@ -2832,10 +2832,18 @@ footer {
         e.pulse = Math.sin(Math.PI * cut);
         if (start - x <= 0) { e.alpha = 1 - fly; e.label = 1 - fly; }
         e.glow = { tone: 'bad', halo: halo, comet: lit > 0 && lit < 1 ? head - q : null };
-        if (cut > 0 && join === 0) {
+        // Only one amount of money really moves: the first hop's, from the
+        // payer. That bubble carries it over to the direct arrow. Every
+        // onward hop was only passing the same money along, so its bubble
+        // just cancels out and fades where it is.
+        if (q === 0 && cut > 0 && join === 0) {
           F.bubbles.push({ x: mix(at.x, target.x, fly), y: mix(at.y, target.y - 24, fly) - 14 * Math.sin(Math.PI * fly),
                            text: dir > 0 ? minus(x) : plus(x), cls: dir > 0 ? 'out' : 'in', alpha: 1,
                            scale: 1 + 0.18 * Math.sin(Math.PI * cut) });
+        } else if (q > 0 && cut > 0 && fly < 1) {
+          F.bubbles.push({ x: at.x, y: at.y - 14 * cut - 10 * fly,
+                           text: dir > 0 ? minus(x) : plus(x), cls: dir > 0 ? 'out' : 'in', alpha: 1 - fly,
+                           scale: (1 + 0.18 * Math.sin(Math.PI * cut)) * (1 - 0.35 * fly) });
         }
       }
 
