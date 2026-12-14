@@ -805,7 +805,9 @@ button.btn:active { transform: translateY(1px); }
 .flow svg.is-playing { cursor: pointer; }
 .flow .halo { fill: none; stroke-linecap: round; }
 .flow .halo.bad  { stroke: var(--danger); }
+.flow .halo.good { stroke: var(--owed); }
 .flow .edge path.halo.bad  { stroke: var(--danger); }
+.flow .edge path.halo.good { stroke: var(--owed); }
 .flow .edge path.comet { stroke: #FFFFFF; opacity: .9; }
 .flow .bubble rect { fill: var(--card); stroke: var(--field-line); stroke-width: 1.5; }
 .flow .bubble text { font-family: var(--mono); font-size: 12px; font-weight: 700; fill: var(--ink); }
@@ -2622,7 +2624,7 @@ footer {
 
   var anim = null;
   var COMET = 0.38;
-  var ROUTE_SPAN = 0.8;   // a reroute step now ends once the money lands (it used to go on to a green highlight)   // length of the rolling highlight, as a share of its arrow
+  var ROUTE_SPAN = 0.8;   // a reroute step ends once the money has landed   // length of the rolling highlight, as a share of its arrow
 
   // The motion of a critically damped spring: starts from rest, picks up
   // speed quickly, then eases out exponentially and lands exactly on its
@@ -2817,9 +2819,8 @@ footer {
     // Light up the roundabout route, take the amount off each arrow on it,
     // carry it over to the direct arrow, then light that up.
     route: function (seg, p, dir, F, pos) {
-      // The step used to end with the direct route lighting up green; that's
-      // gone, so the step is shorter (ROUTE_SPAN) and runs only to where
-      // the money has landed.
+      // The step runs only to where the money has landed (ROUTE_SPAN); the
+      // direct route's green glow happens during the flight, not after.
       p *= ROUTE_SPAN;
       var path = seg.path, hops = path.length - 1, x = seg.amount;
       var dk = ek(path[0], path[hops]);
@@ -2867,7 +2868,14 @@ footer {
       d.weight = d.amount + x * join;
       d.amount += join > 0 ? x : 0;   // jumps up as the bubble lands
       d.pulse = Math.sin(Math.PI * join);
-      d.glow = null;   // only the roundabout route lights up (red); the direct one doesn't
+      // The direct route lights up green while the money is on its way to
+      // it: the glow rises as the bubble comes off the roundabout route, a
+      // green highlight rolls along in step with the bubble's flight, and
+      // the glow has faded by the time the money has landed.
+      var greenGlow = Math.sin(Math.PI * span(p, 0.3, ROUTE_SPAN));
+      d.glow = greenGlow > 0.01
+        ? { tone: 'good', halo: greenGlow, comet: fly > 0 && fly < 1 ? roll(fly) * (1 + COMET) : null }
+        : null;
       if (join > 0 && join < 1) {
         F.bubbles.push({ x: target.x, y: target.y - 24 * (1 - join), text: dir > 0 ? plus(x) : minus(x),
                          cls: dir > 0 ? 'in' : 'out', alpha: 1 - join, scale: 1.15 - 0.55 * join });
