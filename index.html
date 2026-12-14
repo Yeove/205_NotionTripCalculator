@@ -275,6 +275,10 @@ input:focus {
   font-weight: 500;
   color: var(--ink-faint);
   flex: none;
+  /* A label, not text: it can't be clicked, selected or dragged. */
+  pointer-events: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .money:hover { border-color: var(--ink-faint); }
 .money:focus-within {
@@ -733,7 +737,11 @@ button.btn:active { transform: translateY(1px); }
 .flow .edge polygon { fill: var(--tone); }
 .flow .edge.c-default path { stroke: var(--blue); }
 .flow .edge.c-default polygon { fill: var(--blue); }
-.flow .edge__label rect { fill: var(--card); stroke: var(--field-line); }
+.flow .edge__label .mass { fill: var(--tone); }
+.flow .edge__label .face { fill: var(--card); }
+.flow .edge.c-default .edge__label .mass { fill: var(--blue); }
+.flow .edge > g > g > .mass { fill: var(--tone); }
+.flow .edge.c-default > g > g > .mass { fill: var(--blue); }
 .flow .edge__label text {
   font-family: var(--mono);
   font-size: 12px;
@@ -1224,6 +1232,19 @@ footer {
 
   function pairKey(payer, ower) { return payer + '|' + ower; }
 
+  // A new person gets a random colour, one nobody on the trip has yet
+  // while any are left. Gray and Default are only used once the rest run out.
+  function freshColor() {
+    var bright = palette.map(function (c) { return c.id; })
+      .filter(function (id) { return id !== 'default' && id !== 'gray'; });
+    var used = {};
+    roster.forEach(function (person) { used[person.color] = true; });
+    var pool = bright.filter(function (id) { return !used[id]; });
+    if (!pool.length && !used.gray) { pool = ['gray']; }
+    if (!pool.length) { pool = bright; }
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
   function addPeople(text) {
     var added = 0, repeats = [], full = false;
 
@@ -1236,7 +1257,7 @@ footer {
       var already = roster.some(function (person) { return person.key === k; });
       if (already) { repeats.push(name); return; }
 
-      roster.push({ name: name, key: k, color: 'default' });
+      roster.push({ name: name, key: k, color: freshColor() });
       added++;
     });
 
@@ -2034,8 +2055,14 @@ footer {
   function makeEdge(geo, i, j, amount) {
     var A = geo.spots[i], B = geo.spots[j];
     var text = money.format(amount / 100);
+    var bow = bowOf(A, B), gap = geo.nodeR + 3;
+    // The curve as drawn: trimmed back from both circles, same bend.
+    var sx = bow.cx - A.x, sy = bow.cy - A.y, sl = Math.sqrt(sx * sx + sy * sy) || 1;
+    var tx = B.x - bow.cx, ty = B.y - bow.cy, tl = Math.sqrt(tx * tx + ty * ty) || 1;
     return { from: i, to: j, amount: amount, text: text, shown: text, sign: 0, on: false,
-             A: A, B: B, bow: bowOf(A, B), width: text.length * 7.3 + 10 };
+             A: A, B: B, bow: bow, width: text.length * 7.3 + 14,
+             S: { x: A.x + sx / sl * gap, y: A.y + sy / sl * gap },
+             E: { x: B.x - tx / tl * gap, y: B.y - ty / tl * gap } };
   }
 
   function edgesFor(L, geo, grid, focus, touching) {
@@ -2051,7 +2078,7 @@ footer {
         // money coming to them is +green, money leaving them is -red.
         e.sign = e.on ? (j === focus ? 1 : -1) : 0;
         if (e.sign) { e.shown = signedMoney(e.sign * amount); }
-        e.width = e.shown.length * 7.3 + 10;
+        e.width = e.shown.length * 7.3 + 14;
         edges.push(e);
       });
     });
@@ -2082,10 +2109,11 @@ footer {
     };
   }
 
+  // A point on the arrow exactly as it is drawn.
   function along(e, t) {
-    var u = 1 - t, C = { x: e.bow.cx, y: e.bow.cy };
-    return { x: u * u * e.A.x + 2 * u * t * C.x + t * t * e.B.x,
-             y: u * u * e.A.y + 2 * u * t * C.y + t * t * e.B.y };
+    var u = 1 - t, C = { x: e.bow.cx, y: e.bow.cy }, P = e.S || e.A, Q = e.E || e.B;
+    return { x: u * u * P.x + 2 * u * t * C.x + t * t * Q.x,
+             y: u * u * P.y + 2 * u * t * C.y + t * t * Q.y };
   }
 
   function nodeBoxes(geo) {
@@ -2095,48 +2123,156 @@ footer {
     });
   }
 
-  // Each amount slides along its own arrow until it finds a clear spot.
-  // `taken` carries over, so later lists steer around earlier ones.
-  function placeLabels(list, taken) {
+  // Each amount looks for the spot along (or just beside) its own arrow
+  // that is clearest: never on top of a person or another amount, and
+  // crossing as few other arrows as it can, close to the middle of its own
+  // arrow if that's a tie. `taken` carries over, so later lists steer
+  // around earlier ones; `avoid` is the arrows to keep off (default: the
+  // list itself).
+  function placeLabels(list, taken, avoid) {
     var clean = true;
-    list.slice().sort(function (a, b) { return b.amount - a.amount; }).forEach(function (e) {
-      var spot = null;
-      // Along the arrow first, then just beside it on either side.
-      var steps = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.18, 0.82];
-      var tries = [];
-      [0, 16, -16].forEach(function (off) { steps.forEach(function (t) { tries.push([t, off]); }); });
-      tries.some(function (pick) {
-        var at = along(e, pick[0]);
-        if (pick[1]) {
-          var t = pick[0], C = { x: e.bow.cx, y: e.bow.cy };
-          var dx = 2 * (1 - t) * (C.x - e.A.x) + 2 * t * (e.B.x - C.x);
-          var dy = 2 * (1 - t) * (C.y - e.A.y) + 2 * t * (e.B.y - C.y);
-          var dl = Math.sqrt(dx * dx + dy * dy) || 1;
-          at = { x: at.x - dy / dl * pick[1], y: at.y + dx / dl * pick[1] };
+    var lines = (avoid || list).map(function (e) {
+      var pts = [];
+      for (var i = 0; i <= 120; i++) { pts.push(along(e, i / 120)); }
+      return { e: e, pts: pts };
+    });
+    function crossings(box, own) {
+      var hits = 0;
+      lines.forEach(function (l) {
+        if (l.e === own || (l.e.from === own.from && l.e.to === own.to)) { return; }
+        var pad = 6;   // half a thick arrow plus a little air
+        for (var i = 0; i < l.pts.length; i++) {
+          var p = l.pts[i];
+          if (p.x > box.x1 - pad && p.x < box.x2 + pad && p.y > box.y1 - pad && p.y < box.y2 + pad) { hits++; }
         }
-        var box = { x1: at.x - e.width / 2 - 1, y1: at.y - 11, x2: at.x + e.width / 2 + 1, y2: at.y + 11 };
-        var hit = taken.some(function (o) {
-          return box.x1 < o.x2 && box.x2 > o.x1 && box.y1 < o.y2 && box.y2 > o.y1;
-        });
-        if (!hit) { spot = { at: at, box: box }; }
-        return !hit;
       });
-      if (!spot) {
+      return hits;
+    }
+
+    list.slice().sort(function (a, b) { return b.amount - a.amount; }).forEach(function (e) {
+      var best = null;
+      var steps = [0.5, 0.44, 0.56, 0.38, 0.62, 0.32, 0.68, 0.26, 0.74, 0.2, 0.8, 0.15, 0.85];
+      [0, 16, -16, 24, -24].forEach(function (off) {
+        steps.forEach(function (t) {
+          var at = along(e, t), anchor = { x: at.x, y: at.y, t: t, off: !!off };
+          if (off) {
+            var C = { x: e.bow.cx, y: e.bow.cy }, P0 = e.S || e.A, P2 = e.E || e.B;
+            var dx = 2 * (1 - t) * (C.x - P0.x) + 2 * t * (P2.x - C.x);
+            var dy = 2 * (1 - t) * (C.y - P0.y) + 2 * t * (P2.y - C.y);
+            var dl = Math.sqrt(dx * dx + dy * dy) || 1;
+            at = { x: at.x - dy / dl * off, y: at.y + dx / dl * off };
+          }
+          var box = { x1: at.x - e.width / 2 - 2, y1: at.y - 12, x2: at.x + e.width / 2 + 2, y2: at.y + 12 };
+          var blocked = taken.some(function (o) {
+            return box.x1 < o.x2 && box.x2 > o.x1 && box.y1 < o.y2 && box.y2 > o.y1;
+          });
+          if (blocked) { return; }
+          // Crossing another arrow costs far more than drifting along its own.
+          var cost = crossings(box, e) * 10 + Math.abs(t - 0.5) * 6 + Math.abs(off) * 0.12;
+          if (!best || cost < best.cost) {
+            at.anchor = anchor;
+            best = { cost: cost, at: at, box: box };
+          }
+        });
+      });
+      if (!best) {
         clean = false;
         var mid = along(e, 0.5);
-        spot = { at: mid, box: { x1: mid.x - e.width / 2, y1: mid.y - 12, x2: mid.x + e.width / 2, y2: mid.y + 12 } };
+        mid.anchor = { x: mid.x, y: mid.y, t: 0.5, off: false };
+        best = { at: mid, box: { x1: mid.x - e.width / 2, y1: mid.y - 12, x2: mid.x + e.width / 2, y2: mid.y + 12 } };
       }
-      e.label = spot.at;
-      taken.push(spot.box);
+      e.label = best.at;
+      taken.push(best.box);
     });
     return clean;
   }
 
+  /* ---------- amount boxes: gooey join ----------
+     The box is filleted into its arrow the way metaballs are made in a
+     design tool: the arrow and the box's coloured body are blurred
+     together, then the blur's edge is cut back to a hard line, so wherever
+     the two are close their soft edges add up and fuse into one smooth
+     shape. A blur plus a steep alpha curve does what a layer blur under
+     colour-dodge and colour-burn rectangles does. The sharp originals are
+     laid back on top, so the arrow and box keep their exact outlines and
+     only the join is melted.
+     Each box gets its own blur group, clipped to the area around it, so
+     neighbouring arrows never melt into each other.                       */
+
+  var GOO_BLUR = 4;      // the layer blur: bigger reaches further, rounder fillets
+  var GOO_CUT = 18;      // how hard the edge is cut back (steeper = crisper)
+  var GOO_LEVEL = 7;     // where it's cut: higher = tighter fillets
+  var gooSeq = 0;
+
+  function gooFilter(defs, geo) {
+    var id = 'goo-' + (++gooSeq);
+    var f = sv('filter', { id: id, filterUnits: 'userSpaceOnUse', x: -60, y: -60,
+                           width: geo.W + 120, height: geo.H + 120,
+                           'color-interpolation-filters': 'sRGB' }, defs);
+    sv('feGaussianBlur', { 'in': 'SourceGraphic', stdDeviation: GOO_BLUR, result: 'blur' }, f);
+    sv('feColorMatrix', { 'in': 'blur', mode: 'matrix', result: 'goo',
+                          values: '1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 ' + GOO_CUT + ' -' + GOO_LEVEL }, f);
+    sv('feComposite', { 'in': 'SourceGraphic', in2: 'goo', operator: 'over' }, f);
+    return id;
+  }
+
+  // o: { x, y, w, text, cls, scale, line: { d, width }, defs, goo }
+  // The coloured blob goes in `under`, the white face and text in
+  // `parent`, so every box's face sits above every other box's blob.
+  function amountBox(parent, under, o) {
+    var s = o.scale || 1, w = o.w * s, h = 22 * s, f = function (v) { return v.toFixed(1); };
+    var x0 = o.x - w / 2, y0 = o.y - h / 2, ring = 2.5 * s;
+    var label = sv('g', { 'class': 'edge__label' }, parent);
+    var blob = sv('g', { 'class': 'edge__label' }, under), body = blob;
+    if (o.line && o.goo) {
+      var reach = GOO_BLUR * 5 * s, clipId = 'amount-clip-' + (++gooSeq);
+      var clip = sv('clipPath', { id: clipId }, o.defs);
+      sv('rect', { x: f(x0 - reach), y: f(y0 - reach), width: f(w + reach * 2), height: f(h + reach * 2) }, clip);
+      var held = sv('g', { 'clip-path': 'url(#' + clipId + ')' }, blob);
+      body = sv('g', { 'class': 'goo', filter: 'url(#' + o.goo + ')' }, held);
+      // The arrow again, just around the box, so it can melt into it.
+      sv('path', { d: o.line.d, 'stroke-width': o.line.width.toFixed(2) }, body);
+    }
+    sv('rect', { 'class': 'mass', x: f(x0), y: f(y0), width: f(w), height: f(h), rx: f(8 * s) }, body);
+    sv('rect', { 'class': 'face', x: f(x0 + ring), y: f(y0 + ring), width: f(w - ring * 2),
+                 height: f(h - ring * 2), rx: f(6 * s) }, label);
+    sv('text', { x: 0, y: 4, 'text-anchor': 'middle', 'class': o.cls || '',
+                 transform: 'translate(' + f(o.x) + ' ' + f(o.y) + ') scale(' + s.toFixed(3) + ')' }, label)
+      .textContent = o.text;
+    return label;
+  }
+
+  // Where an arrow leaves its sender: the sender's circle and the start
+  // of the arrow go through the same blur, so the arrow grows out of the
+  // circle's outline instead of starting just short of it. Each arrow has
+  // its own group, so it dims with its arrow when someone is picked.
+  function startBlob(layer, attrs, spot, geo, line, start, defs, goo) {
+    var r = geo.nodeR, reach = r + GOO_BLUR * 5, f = function (v) { return v.toFixed(1); };
+    var g = sv('g', attrs, layer);
+    var clipId = 'start-clip-' + (++gooSeq);
+    var clip = sv('clipPath', { id: clipId }, defs);
+    sv('circle', { cx: f(spot.x), cy: f(spot.y), r: f(reach) }, clip);
+    var held = sv('g', { 'clip-path': 'url(#' + clipId + ')' }, g);
+    var body = sv('g', { 'class': 'goo', filter: 'url(#' + goo + ')' }, held);
+    sv('path', { d: line.d, 'stroke-width': line.width.toFixed(2) }, body);
+    // Close the small gap the arrow normally leaves before the circle;
+    // the part inside the circle is hidden behind it.
+    if (start) {
+      sv('path', { d: 'M' + f(spot.x) + ' ' + f(spot.y) + ' L' + f(start.x) + ' ' + f(start.y),
+                   'stroke-width': line.width.toFixed(2) }, body);
+    }
+    sv('circle', { 'class': 'mass', cx: f(spot.x), cy: f(spot.y), r: f(r - 0.5) }, body);   // tucked inside the outline
+    return g;
+  }
+
   function flowRoot(geo, label) {
     flowCanvas.textContent = '';
-    return sv('svg', {
+    var root = sv('svg', {
       viewBox: '0 0 ' + geo.W + ' ' + geo.H, width: geo.W, height: geo.H, role: 'group', 'aria-label': label
     }, flowCanvas);
+    root.flowDefs = sv('defs', {}, root);
+    root.flowGoo = gooFilter(root.flowDefs, geo);
+    return root;
   }
 
   function drawNodes(L, geo, focus, touching, parent) {
@@ -2199,6 +2335,8 @@ footer {
     root.setAttribute('class', cls.join(' '));
 
     var edgeLayer = sv('g', {}, root);
+    var startLayer = sv('g', {}, root);
+    var blobLayer = sv('g', {}, root);
     var labelLayer = sv('g', {}, root);
     var nodeLayer = sv('g', {}, root);
 
@@ -2210,15 +2348,13 @@ footer {
       sv('title', {}, g).textContent = from.name + ' pays ' + to.name + ' ' + e.text;
       sv('path', { d: arrow.d, 'stroke-width': arrow.width.toFixed(2) }, g);
       sv('polygon', { points: arrow.points }, g);
+      startBlob(startLayer, { 'class': kind }, geo.spots[e.from], geo, arrow, e.S, root.flowDefs, root.flowGoo);
 
       if (!e.label) { return; }
       var tag = sv('g', { 'class': kind }, labelLayer);
-      var label = sv('g', { 'class': 'edge__label' }, tag);
-      sv('rect', { x: (e.label.x - e.width / 2).toFixed(1), y: (e.label.y - 10).toFixed(1),
-                   width: e.width.toFixed(1), height: 20, rx: 6 }, label);
-      sv('text', { x: e.label.x.toFixed(1), y: (e.label.y + 4).toFixed(1), 'text-anchor': 'middle',
-                   'class': e.sign > 0 ? 'in' : e.sign < 0 ? 'out' : '' }, label)
-        .textContent = e.shown;
+      amountBox(tag, sv('g', { 'class': kind }, blobLayer), { x: e.label.x, y: e.label.y, w: e.width, text: e.shown,
+                       cls: e.sign > 0 ? 'in' : e.sign < 0 ? 'out' : '',
+                       line: arrow, defs: root.flowDefs, goo: root.flowGoo });
     });
 
     drawNodes(L, geo, focus, touching, nodeLayer);
@@ -2581,6 +2717,9 @@ footer {
     A.edgeLayer.textContent = '';
     A.labelLayer.textContent = '';
     A.fxLayer.textContent = '';
+    A.clipDefs.textContent = '';
+    A.blobLayer.textContent = '';
+    A.startLayer.textContent = '';
 
     Object.keys(F.edges).forEach(function (k) {
       var e = F.edges[k];
@@ -2608,6 +2747,10 @@ footer {
       }
       var headIn = e.draw < 1 ? span(e.draw, 0.85, 1) : 1;
       if (headIn > 0) { sv('polygon', { points: arrow.points, opacity: headIn.toFixed(3) }, g); }
+      if (e.draw >= 1 && e.weight > 0) {
+        startBlob(A.startLayer, { 'class': 'edge ' + tone, opacity: e.alpha.toFixed(3) },
+                  geo.spots[e.i], geo, arrow, shape.S, A.clipDefs, A.goo);
+      }
 
       if (cometOn) {
         var core = COMET * 0.55;
@@ -2619,14 +2762,11 @@ footer {
       var at = A.pos[k];
       if (e.label <= 0.01 || !at) { return; }
       var text = money.format(Math.max(0, Math.round(e.amount)) / 100);
-      var w = text.length * 7.3 + 10, s = 1 + 0.14 * e.pulse;
-      var tag = sv('g', {
-        'class': 'edge ' + tone, opacity: (e.label * Math.min(1, e.alpha * 1.5)).toFixed(3),
-        transform: 'translate(' + at.x.toFixed(1) + ' ' + at.y.toFixed(1) + ') scale(' + s.toFixed(3) + ')'
-      }, A.labelLayer);
-      var label = sv('g', { 'class': 'edge__label' }, tag);
-      sv('rect', { x: (-w / 2).toFixed(1), y: -10, width: w.toFixed(1), height: 20, rx: 6 }, label);
-      sv('text', { x: 0, y: 4, 'text-anchor': 'middle' }, label).textContent = text;
+      var w = text.length * 7.3 + 14, s = 1 + 0.14 * e.pulse;
+      var fade = { 'class': 'edge ' + tone, opacity: (e.label * Math.min(1, e.alpha * 1.5)).toFixed(3) };
+      var tag = sv('g', fade, A.labelLayer);
+      amountBox(tag, sv('g', fade, A.blobLayer), { x: at.x, y: at.y, w: w, text: text, scale: s,
+                       line: e.draw >= 1 ? arrow : null, defs: A.clipDefs, goo: A.goo });
     });
 
     F.bubbles.forEach(function (b) {
@@ -2657,9 +2797,8 @@ footer {
     // in around them.
     var taken = nodeBoxes(geo);
     var landing = edgesFor(L, geo, layers[to].grid, -1, {});
-    placeLabels(landing, taken);
     var pos = {}, extra = {};
-    landing.forEach(function (e) { pos[ek(e.from, e.to)] = e.label; });
+    landing.forEach(function (e) { pos[ek(e.from, e.to)] = true; });
     segs.forEach(function (s) {
       [s.before, s.after].forEach(function (m) {
         m.forEach(function (row, i) {
@@ -2674,8 +2813,10 @@ footer {
       var ij = k.split(',');
       return makeEdge(geo, Number(ij[0]), Number(ij[1]), extra[k]);
     });
-    placeLabels(others, taken);
-    others.forEach(function (e) { pos[ek(e.from, e.to)] = e.label; });
+    var everyArrow = landing.concat(others);
+    placeLabels(landing, taken, everyArrow);
+    placeLabels(others, taken, everyArrow);
+    everyArrow.forEach(function (e) { pos[ek(e.from, e.to)] = e.label; });
 
     // Arrows that aren't part of the move keep their amounts only if both
     // options are calm enough to show every amount.
@@ -2688,6 +2829,8 @@ footer {
     var root = flowRoot(geo, 'Money flow, changing from ' + layers[from].name + ' to ' + layers[to].name);
     root.setAttribute('class', 'all-labels is-playing');
     var edgeLayer = sv('g', {}, root);
+    var startLayer = sv('g', {}, root);
+    var blobLayer = sv('g', {}, root);
     var labelLayer = sv('g', {}, root);
     var nodeLayer = sv('g', {}, root);
     var fxLayer = sv('g', {}, root);
@@ -2698,7 +2841,8 @@ footer {
     var total = order.reduce(function (sum, s) { return sum + s.dur; }, 0);
 
     anim = { geo: geo, people: people, pos: pos, shapes: {}, raf: 0, start: 0, seg: -1,
-             edgeLayer: edgeLayer, labelLayer: labelLayer, fxLayer: fxLayer };
+             clipDefs: sv('defs', {}, root), goo: root.flowGoo,
+             edgeLayer: edgeLayer, startLayer: startLayer, blobLayer: blobLayer, labelLayer: labelLayer, fxLayer: fxLayer };
 
     function tick(now) {
       if (!anim) { return; }
@@ -3164,13 +3308,42 @@ footer {
   function tailCount(text, from) {
     return (text.slice(from).match(/[\d+]/g) || []).length;
   }
+  // The caret goes back in front of the same digits it was in front of,
+  // and stays on the left of a "." or "," it would otherwise sit just
+  // after, so the next digit typed lands where it was aimed.
   function caretFor(text, tail) {
     if (!tail) { return text.length; }
     var seen = 0;
     for (var i = text.length - 1; i >= 0; i--) {
-      if (/[\d+]/.test(text.charAt(i)) && ++seen === tail) { return i; }
+      if (/[\d+]/.test(text.charAt(i)) && ++seen === tail) {
+        while (i > 0 && /[.,]/.test(text.charAt(i - 1))) { i--; }
+        return i;
+      }
     }
     return 0;
+  }
+
+  // Backspace just after a "." or "," (or Delete just before one) skips
+  // over it and removes the digit on its far side: 12.|34 becomes 1|.34,
+  // and 1,|234.56 becomes |234.56.
+  function deleteThroughSeparator(event) {
+    var field = event.target;
+    if (!field.classList || !field.classList.contains('amount')) { return; }
+    if (event.key !== 'Backspace' && event.key !== 'Delete') { return; }
+    if (event.ctrlKey || event.metaKey || event.altKey) { return; }
+    var at = field.selectionStart, text = field.value;
+    if (at == null || at !== field.selectionEnd) { return; }
+    var back = event.key === 'Backspace';
+    var i = back ? at - 1 : at;
+    if (!/[.,]/.test(text.charAt(i))) { return; }
+    while (i >= 0 && i < text.length && /[.,]/.test(text.charAt(i))) { i += back ? -1 : 1; }
+    if (!/\d/.test(text.charAt(i))) { return; }
+    event.preventDefault();
+    field.value = text.slice(0, i) + text.slice(i + 1);
+    field.setSelectionRange(i, i);
+    field.dispatchEvent(new InputEvent('input', {
+      bubbles: true, inputType: back ? 'deleteContentBackward' : 'deleteContentForward'
+    }));
   }
 
   function formatAmountField(field, pasted) {
@@ -3184,6 +3357,8 @@ footer {
       field.setSelectionRange(at, at);
     }
   }
+
+  grid.addEventListener('keydown', deleteThroughSeparator);
 
   grid.addEventListener('input', function (event) {
     var field = event.target;
