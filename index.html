@@ -1,6 +1,16 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<script>
+/* ---------- settings ----------
+   Things you may want to tune, kept here so they're easy to find. */
+var SETTINGS = {
+  // How far each money amount sits from the centre of the circle of the
+  // person paying, in pixels. Every amount from one person sits on a ring
+  // this far out; a ring only moves further out if something is in the way.
+  bubbleDistance: 44
+};
+</script>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Yeove — Notion Trip Calculator</title>
@@ -751,8 +761,8 @@ button.btn:active { transform: translateY(1px); }
 .flow .edge__label text.in  { fill: var(--owed); }
 .flow .edge__label text.out { fill: var(--danger); }
 .flow .node { cursor: pointer; outline: none; }
-.flow .node circle { fill: var(--tint); stroke: var(--tone); stroke-width: 2; }
-.flow .node:focus-visible circle { stroke: var(--blue); stroke-width: 3; }
+.flow .node circle { fill: var(--tint); stroke: var(--tone); stroke-width: 2.5; }   /* thickness set per circle to match an amount's outline */
+.flow .node:focus-visible circle { stroke: var(--blue); stroke-width: 4.6px !important; }
 .flow .node .initial { font-family: var(--sans); font-weight: 700; fill: var(--tone); }
 .flow .node .name { font-family: var(--sans); font-weight: 700; fill: var(--tone); }
 .flow .node .net { font-family: var(--mono); font-weight: 700; fill: var(--ink-faint); }
@@ -2048,7 +2058,7 @@ footer {
       });
     });
 
-    return { W: W, H: H, nodeR: nodeR, lineH: lineH, nameSize: nameSize, netSize: netSize,
+    return { W: W, H: H, narrow: narrow, nodeR: nodeR, lineH: lineH, nameSize: nameSize, netSize: netSize,
              nameMax: nameMax, spots: spots, net: net, biggest: biggest };
   }
 
@@ -2162,7 +2172,8 @@ footer {
   function nodeBoxes(geo) {
     return geo.spots.map(function (spot) {
       var r = geo.nodeR + 3;
-      return { x1: spot.x - r, y1: spot.y - r, x2: spot.x + r, y2: spot.y + r };
+      return { x1: spot.x - r, y1: spot.y - r, x2: spot.x + r, y2: spot.y + r,
+               node: { x: spot.x, y: spot.y, r: r } };
     });
   }
 
@@ -2172,8 +2183,36 @@ footer {
   // arrow if that's a tie. `taken` carries over, so later lists steer
   // around earlier ones; `avoid` is the arrows to keep off (default: the
   // list itself).
+  function showsAll(geo, edges, clean) {
+    return !geo.narrow || (edges.length <= 16 && clean);
+  }
+
+  // A spot `t` of the way along an arrow, `off` pixels to one side of it.
+  // Amounts are remembered this way, so they can slide along their arrow.
+  function labelPoint(e, t, off) {
+    var at = along(e, t), anchor = { x: at.x, y: at.y, t: t, off: !!off, by: off || 0 };
+    if (off) {
+      var C = { x: e.bow.cx, y: e.bow.cy }, P0 = e.S || e.A, P2 = e.E || e.B;
+      var dx = 2 * (1 - t) * (C.x - P0.x) + 2 * t * (P2.x - C.x);
+      var dy = 2 * (1 - t) * (C.y - P0.y) + 2 * t * (P2.y - C.y);
+      var dl = Math.sqrt(dx * dx + dy * dy) || 1;
+      at = { x: at.x - dy / dl * off, y: at.y + dx / dl * off };
+    }
+    at.anchor = anchor;
+    return at;
+  }
+
+  var LABEL_AT = 0.3;     // where along its arrow an amount prefers to sit (0 = sender, 1 = receiver)
+  var LABEL_HALF = 0.52;  // amounts stay before this point unless every spot there is taken
+  // How far from the centre of the sender's circle amounts sit, at the
+  // closest: set at the top of the file (SETTINGS.bubbleDistance).
+  var RING_FROM = (window.SETTINGS && +SETTINGS.bubbleDistance) || 44;
+  var RING_TO = RING_FROM + 116;   // the furthest a sender's ring is pushed out before giving up
+  var HEAD_PAD = 5;       // clear space kept round every arrowhead
+
   function placeLabels(list, taken, avoid) {
     var clean = true;
+    var avoidBiggest = Math.max.apply(null, (avoid || list).map(function (e) { return e.amount || 0; }).concat([1]));
     var lines = (avoid || list).map(function (e) {
       var pts = [];
       for (var i = 0; i <= 120; i++) { pts.push(along(e, i / 120)); }
@@ -2192,38 +2231,129 @@ footer {
       return hits;
     }
 
-    list.slice().sort(function (a, b) { return b.amount - a.amount; }).forEach(function (e) {
-      var best = null;
-      var steps = [0.5, 0.44, 0.56, 0.38, 0.62, 0.32, 0.68, 0.26, 0.74, 0.2, 0.8, 0.15, 0.85];
+    // Does a box sit clear of everything already placed? People are tested
+    // as the circles they are, so a box can tuck in close beside one.
+    // Every arrowhead, with some air round it, stays in view: it's kept
+    // clear like a small circle sitting over the head.
+    var heads = (avoid || list).map(function (e) {
+      var tip = e.E || e.B, C = { x: e.bow.cx, y: e.bow.cy };
+      var dx = tip.x - C.x, dy = tip.y - C.y, dl = Math.sqrt(dx * dx + dy * dy) || 1;
+      var w = e.width ? 1.5 + 4.5 * Math.min(1, Math.sqrt(Math.max(0, e.amount) / (avoidBiggest || e.amount || 1))) : 3;
+      var len = 7 + w * 1.3;
+      return { node: { x: tip.x - dx / dl * len * 0.5, y: tip.y - dy / dl * len * 0.5, r: len * 0.6 + HEAD_PAD } };
+    });
+    function hitsOn(box) {
+      var n = 0;
+      heads.concat(taken).forEach(function (o) {
+        var hit;
+        if (o.node) {
+          var nx = Math.max(box.x1, Math.min(o.node.x, box.x2)), ny = Math.max(box.y1, Math.min(o.node.y, box.y2));
+          hit = (nx - o.node.x) * (nx - o.node.x) + (ny - o.node.y) * (ny - o.node.y) < (o.node.r + 2) * (o.node.r + 2);
+        } else {
+          hit = box.x1 < o.x2 && box.x2 > o.x1 && box.y1 < o.y2 && box.y2 > o.y1;
+        }
+        if (hit) { n += o.node ? 10 : 1; }
+      });
+      return n;
+    }
+    function clear(box, more) {
+      return !taken.concat(heads, more || []).some(function (o) {
+        if (o.node) {
+          var nx = Math.max(box.x1, Math.min(o.node.x, box.x2)), ny = Math.max(box.y1, Math.min(o.node.y, box.y2));
+          var dx = nx - o.node.x, dy = ny - o.node.y;
+          return dx * dx + dy * dy < (o.node.r + 2) * (o.node.r + 2);
+        }
+        return box.x1 < o.x2 && box.x2 > o.x1 && box.y1 < o.y2 && box.y2 > o.y1;
+      });
+    }
+    function boxAt(e, at) {
+      return { x1: at.x - e.width / 2 - 2, y1: at.y - 12, x2: at.x + e.width / 2 + 2, y2: at.y + 12 };
+    }
+    // The spot on an arrow exactly `d` from the centre of its sender's circle.
+    function ringT(e, d) {
+      var prev = 0;
+      for (var i = 1; i <= 200; i++) {
+        var t = i / 200, q = along(e, t), dist = Math.sqrt((q.x - e.A.x) * (q.x - e.A.x) + (q.y - e.A.y) * (q.y - e.A.y));
+        if (dist >= d) {
+          var lo = prev, hi = t;
+          for (var k = 0; k < 12; k++) {
+            var m = (lo + hi) / 2, mq = along(e, m);
+            if (Math.sqrt((mq.x - e.A.x) * (mq.x - e.A.x) + (mq.y - e.A.y) * (mq.y - e.A.y)) < d) { lo = m; } else { hi = m; }
+          }
+          return (lo + hi) / 2;
+        }
+        prev = t;
+      }
+      return -1;   // the arrow ends before reaching that far
+    }
+
+    // Each sender's amounts sit on a ring round their circle, all the same
+    // distance out, where each arrow crosses it. If any of them would land
+    // on a person or another amount, that sender's whole ring moves out
+    // together, a few pixels at a time, so their amounts stay evenly spaced.
+    var bySender = {};
+    list.forEach(function (e) { (bySender[e.from] = bySender[e.from] || []).push(e); });
+    var senders = Object.keys(bySender).sort(function (a, b) {
+      var big = function (k) { return Math.max.apply(null, bySender[k].map(function (e) { return e.amount; })); };
+      return big(b) - big(a);
+    });
+    var loose = [];
+    senders.forEach(function (k) {
+      var group = bySender[k], done = false;
+      for (var d = RING_FROM; d <= RING_TO && !done; d += 3) {
+        var spots = [], ok = true;
+        for (var i = 0; i < group.length && ok; i++) {
+          var e = group[i], t = ringT(e, d);
+          if (t < 0 || t > 0.85) { ok = false; break; }
+          var at = labelPoint(e, t, 0), box = boxAt(e, at);
+          if (!clear(box, spots.map(function (sp) { return sp.box; }))) { ok = false; break; }
+          spots.push({ e: e, at: at, box: box });
+        }
+        if (ok) {
+          spots.forEach(function (sp) { sp.e.label = sp.at; taken.push(sp.box); });
+          done = true;
+        }
+      }
+      if (!done) { loose = loose.concat(group); }
+    });
+
+    // A sender whose ring can't fit anywhere places its amounts one by one,
+    // as near the start of each arrow as there's room.
+    loose.sort(function (a, b) { return b.amount - a.amount; }).forEach(function (e) {
+      var best = null, worst = null;
+      // Amounts sit about a third of the way along, near the person paying,
+      // so the eye always knows where on an arrow to look; they move further
+      // along only when that spot is taken.
+      var steps = [];
+      for (var st = 0.12; st <= 0.88; st += 0.04) { steps.push(Math.round(st * 100) / 100); }
       // Beside the line only as far as the blob can still bridge the gap.
       [0, 14, -14].forEach(function (off) {
         steps.forEach(function (t) {
-          var at = along(e, t), anchor = { x: at.x, y: at.y, t: t, off: !!off };
-          if (off) {
-            var C = { x: e.bow.cx, y: e.bow.cy }, P0 = e.S || e.A, P2 = e.E || e.B;
-            var dx = 2 * (1 - t) * (C.x - P0.x) + 2 * t * (P2.x - C.x);
-            var dy = 2 * (1 - t) * (C.y - P0.y) + 2 * t * (P2.y - C.y);
-            var dl = Math.sqrt(dx * dx + dy * dy) || 1;
-            at = { x: at.x - dy / dl * off, y: at.y + dx / dl * off };
+          var at = labelPoint(e, t, off);
+          var box = boxAt(e, at);
+          if (!clear(box)) {
+            // Remember the least-bad blocked spot in case nothing is clear.
+            var bad = hitsOn(box) + Math.abs(t - LABEL_AT);
+            if (!worst || bad < worst.bad) { worst = { bad: bad, at: at, box: box }; }
+            return;
           }
-          var box = { x1: at.x - e.width / 2 - 2, y1: at.y - 12, x2: at.x + e.width / 2 + 2, y2: at.y + 12 };
-          var blocked = taken.some(function (o) {
-            return box.x1 < o.x2 && box.x2 > o.x1 && box.y1 < o.y2 && box.y2 > o.y1;
-          });
-          if (blocked) { return; }
-          // Crossing another arrow costs far more than drifting along its own.
-          var cost = crossings(box, e) * 10 + Math.abs(t - 0.5) * 6 + Math.abs(off) * 0.2;
+          // The front half of the arrow, nearest the payer, always wins over
+          // the back half if any spot there is free. Within a half, fewer
+          // arrows crossed wins, then being closer to LABEL_AT.
+          var backHalf = t > LABEL_HALF ? 1000 : 0;
+          var cost = backHalf + crossings(box, e) * 10 + Math.abs(t - LABEL_AT) * 8 + Math.abs(off) * 0.2;
           if (!best || cost < best.cost) {
-            at.anchor = anchor;
             best = { cost: cost, at: at, box: box };
           }
         });
       });
       if (!best) {
+        // Nowhere is fully clear: take the spot that covers least, where
+        // covering an arrowhead or a person counts far more than touching
+        // another amount.
         clean = false;
-        var mid = along(e, 0.5);
-        mid.anchor = { x: mid.x, y: mid.y, t: 0.5, off: false };
-        best = { at: mid, box: { x1: mid.x - e.width / 2, y1: mid.y - 12, x2: mid.x + e.width / 2, y2: mid.y + 12 } };
+        best = worst || { at: labelPoint(e, 0.5, 0) };
+        if (!best.box) { best.box = boxAt(e, best.at); }
       }
       e.label = best.at;
       taken.push(best.box);
@@ -2248,6 +2378,22 @@ footer {
   var GOO_LEVEL = 7;     // where it's cut: higher = tighter fillets
   var gooSeq = 0;
 
+  // How far past a straight edge the blur-and-cut pushes it: where a
+  // blurred edge's opacity falls to GOO_LEVEL / GOO_CUT. A blurred edge's
+  // opacity at distance d outside it is the normal tail Φ(-d / blur), so
+  // this solves Φ(-d / blur) = cut by bisection.
+  function gooGrowth() {
+    var cut = GOO_LEVEL / GOO_CUT;
+    function tail(z) {   // Φ(-z) for z >= 0, Abramowitz & Stegun 7.1.26
+      var t = 1 / (1 + 0.3275911 * z / Math.SQRT2);
+      var erfc = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429)))) * Math.exp(-z * z / 2);
+      return erfc / 2;
+    }
+    var lo = 0, hi = 4;
+    for (var i = 0; i < 40; i++) { var m = (lo + hi) / 2; if (tail(m) > cut) { lo = m; } else { hi = m; } }
+    return GOO_BLUR * (lo + hi) / 2;
+  }
+
   function gooFilter(defs, geo) {
     var id = 'goo-' + (++gooSeq);
     var f = sv('filter', { id: id, filterUnits: 'userSpaceOnUse', x: -60, y: -60,
@@ -2267,6 +2413,7 @@ footer {
     var s = o.scale || 1, w = o.w * s, h = 22 * s, f = function (v) { return v.toFixed(1); };
     var x0 = o.x - w / 2, y0 = o.y - h / 2, ring = 2.5 * s;
     var label = sv('g', { 'class': 'edge__label' }, parent);
+    if (o.key) { label.setAttribute('data-arrow', o.key); }
     var blob = sv('g', { 'class': 'edge__label' }, under), body = blob;
     if (o.line && o.goo) {
       var reach = GOO_BLUR * 5 * s, clipId = 'amount-clip-' + (++gooSeq);
@@ -2330,7 +2477,13 @@ footer {
         'aria-label': p.name + ', net ' + signedMoney(net)
       }, parent);
       sv('title', {}, g).textContent = p.name;
-      sv('circle', { cx: spot.x.toFixed(1), cy: spot.y.toFixed(1), r: nodeR }, g);
+      // The ring is as thick as an amount's outline looks on screen: its
+      // 2.5px band plus the little the blob effect adds round the outside.
+      // (The blob's cut edge is a touch soft, so it reads about 0.8 of its
+      // full growth; measured against the amounts on screen.)
+      var extra = gooGrowth() * 0.8, ringW = 2.5 + extra;
+      sv('circle', { cx: spot.x.toFixed(1), cy: spot.y.toFixed(1), r: (nodeR + extra / 2).toFixed(2),
+                     style: 'stroke-width:' + ringW.toFixed(2) + 'px' }, g);
       sv('text', {
         'class': 'initial', x: spot.x.toFixed(1), y: (spot.y + nodeR * 0.32).toFixed(1),
         'text-anchor': 'middle', 'font-size': Math.round(nodeR * 0.85)
@@ -2366,7 +2519,10 @@ footer {
     // only for the person picked.
     var touching = {};
     var edges = assignPorts(edgesFor(L, geo, grid, focus, touching), geo);
-    var allLabels = edges.length <= 16 && placeLabels(edges, nodeBoxes(geo));
+    // On a desktop-width chart every amount always shows, however busy.
+    // On a phone a crowded chart shows amounts only for the person tapped.
+    var placed = placeLabels(edges, nodeBoxes(geo));
+    var allLabels = showsAll(geo, edges, placed);
     if (!allLabels) {
       edges.forEach(function (e) { e.label = null; });
       placeLabels(edges.filter(function (e) { return e.on; }), nodeBoxes(geo));
@@ -2398,7 +2554,7 @@ footer {
       var tag = sv('g', { 'class': kind }, labelLayer);
       amountBox(tag, sv('g', { 'class': kind }, blobLayer), { x: e.label.x, y: e.label.y, w: e.width, text: e.shown,
                        cls: e.sign > 0 ? 'in' : e.sign < 0 ? 'out' : '',
-                       line: arrow, defs: root.flowDefs, goo: root.flowGoo });
+                       line: arrow, defs: root.flowDefs, goo: root.flowGoo, key: ek(e.from, e.to) });
     });
 
     drawNodes(L, geo, focus, touching, nodeLayer);
@@ -2456,7 +2612,19 @@ footer {
   var anim = null;
   var COMET = 0.38;   // length of the rolling highlight, as a share of its arrow
 
-  function ease(t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
+  // The motion of a critically damped spring: starts from rest, picks up
+  // speed quickly, then eases out exponentially and lands exactly on its
+  // target with no overshoot. EASE_K sets how quickly: higher snaps
+  // harder and leaves a longer, softer tail.
+  var EASE_K = 7;
+  var EASE_END = 1 - Math.exp(-EASE_K) * (1 + EASE_K);
+  function ease(t) {
+    if (t <= 0) { return 0; }
+    if (t >= 1) { return 1; }
+    var kt = EASE_K * t;
+    return (1 - Math.exp(-kt) * (1 + kt)) / EASE_END;
+  }
+
   function span(p, a, b) { return p <= a ? 0 : p >= b ? 1 : (p - a) / (b - a); }
   function mix(a, b, t) { return a + (b - a) * t; }
   function ek(i, j) { return i + ',' + j; }
@@ -2592,7 +2760,7 @@ footer {
     // The smaller debt in each pair lifts off, travels to the larger one,
     // and is taken off it.
     merge: function (seg, p, dir, F, pos) {
-      var lift = span(p, 0, 0.22), fly = ease(span(p, 0.22, 0.68)), sink = span(p, 0.68, 0.9);
+      var lift = ease(span(p, 0, 0.22)), fly = ease(span(p, 0.22, 0.68)), sink = ease(span(p, 0.68, 0.9));
       seg.pairs.forEach(function (pr) {
         if (pr.even) {
           var k1 = ek(pr.a[0], pr.a[1]), k2 = ek(pr.b[0], pr.b[1]);
@@ -2618,7 +2786,7 @@ footer {
         es.alpha = 1 - 0.5 * lift - 0.5 * fly;
         es.weight = es.amount * (1 - fly);
         eb.label = 1;
-        eb.amount -= pr.amount * ease(sink);
+        eb.amount -= pr.amount * sink;
         eb.weight = eb.amount;
         eb.pulse = Math.sin(Math.PI * sink);
         if (lift > 0 && sink < 1) {
@@ -2635,9 +2803,9 @@ footer {
     route: function (seg, p, dir, F, pos) {
       var path = seg.path, hops = path.length - 1, x = seg.amount;
       var dk = ek(path[0], path[hops]);
-      var lit = span(p, 0.02, 0.3);
+      var lit = ease(span(p, 0.02, 0.3));
       var cut = ease(span(p, 0.3, 0.44)), fly = ease(span(p, 0.44, 0.7));
-      var join = span(p, 0.7, 0.79), done = span(p, 0.8, 0.99);
+      var join = ease(span(p, 0.7, 0.79)), done = ease(span(p, 0.8, 0.99));
       var roll = function (t) { return dir > 0 ? t : 1 - t; };
       var halo = Math.sin(Math.PI * span(p, 0, 0.56));
       var head = roll(lit) * (hops + COMET);
@@ -2665,7 +2833,7 @@ footer {
 
       if (fresh) { d.draw = fly; }
       d.label = fresh ? join : 1;
-      d.amount += x * ease(join);
+      d.amount += x * join;
       d.weight = d.amount;
       d.pulse = Math.sin(Math.PI * join);
       d.glow = { tone: 'good', halo: Math.sin(Math.PI * done), comet: done > 0 && done < 1 ? roll(done) * (1 + COMET) : null };
@@ -2678,7 +2846,7 @@ footer {
     // Money going round in a circle: light it up and take it off every arrow.
     cycle: function (seg, p, dir, F, pos) {
       var path = seg.path, hops = path.length - 1, x = seg.amount;
-      var lit = span(p, 0.02, 0.36), cut = ease(span(p, 0.4, 0.64)), fade = span(p, 0.6, 0.85);
+      var lit = ease(span(p, 0.02, 0.36)), cut = ease(span(p, 0.4, 0.64)), fade = ease(span(p, 0.6, 0.85));
       var roll = dir > 0 ? lit : 1 - lit;
       var halo = Math.sin(Math.PI * span(p, 0, 0.85));
       for (var q = 0; q < hops; q++) {
@@ -2810,7 +2978,7 @@ footer {
       var fade = { 'class': 'edge ' + tone, opacity: (e.label * Math.min(1, e.alpha * 1.5)).toFixed(3) };
       var tag = sv('g', fade, A.labelLayer);
       amountBox(tag, sv('g', fade, A.blobLayer), { x: at.x, y: at.y, w: w, text: text, scale: s,
-                       line: e.draw >= 1 ? arrow : null, defs: A.clipDefs, goo: A.goo });
+                       line: e.draw >= 1 ? arrow : null, defs: A.clipDefs, goo: A.goo, key: k });
     });
 
     F.bubbles.forEach(function (b) {
@@ -2825,51 +2993,110 @@ footer {
     });
   }
 
+  var SETTLE = 520;   // ms for amounts and arrow ends to slide into their spots
+
+  /* ---------- the animation matrix ----------
+     Every arrow is known by who pays whom (its key, "from,to"), on every
+     option. Switching options walks through each option in between as a
+     keyframe: Option 1 → 2 → 3, or back. At each keyframe every arrow has a
+     pose (where it leaves and reaches its circles, and where its amount
+     sits along it, as a fraction of the way along plus a sideways offset).
+     Between keyframes the money moves first (the merge or reroute steps),
+     then a settle slides every arrow that is still there into its pose on
+     the next keyframe. Arrows that only exist partway through a step get a
+     pose fitted in around the keyframe they appear on.                    */
+
   function animateFlow(from, to) {
     var L = lastLayers;
     if (!L || from === to) { return false; }
-    var lo = Math.min(from, to), hi = Math.max(from, to);
-    var segs = [];
-    if (lo === 0) { segs = segs.concat(mergeSegments(L)); }
-    if (hi === 2) { segs = segs.concat(rerouteSegments(L)); }
-    if (!segs.length) { return false; }
 
     var people = L.people, geo = flowGeometry(L), layers = flowLayers(L);
+    var dir = to > from ? 1 : -1;
 
-    // Amounts sit where they will sit on the option being switched to, so
-    // nothing jumps at the end; arrows that only exist along the way fit
-    // in around them.
-    var taken = nodeBoxes(geo);
-    var landing = assignPorts(edgesFor(L, geo, layers[to].grid, -1, {}), geo);
-    var pos = {}, extra = {};
-    landing.forEach(function (e) { pos[ek(e.from, e.to)] = true; });
-    segs.forEach(function (s) {
-      [s.before, s.after].forEach(function (m) {
-        m.forEach(function (row, i) {
-          row.forEach(function (v, j) {
-            var k = ek(i, j);
-            if (v > 0 && !pos[k]) { extra[k] = Math.max(extra[k] || 0, v); }
+    // Each option's chart exactly as it would be drawn on its own.
+    function layout(grid) {
+      var edges = assignPorts(edgesFor(L, geo, grid, -1, {}), geo);
+      // Every arrow gets a spot even on a chart too busy to show amounts,
+      // because amounts slide from and to these spots.
+      var clean = placeLabels(edges, nodeBoxes(geo));
+      var all = showsAll(geo, edges, clean);
+      var map = {};
+      edges.forEach(function (e) {
+        if (!e.label) { e.label = labelPoint(e, 0.5, 0); }
+        map[ek(e.from, e.to)] = { S: e.S, E: e.E, t: e.label.anchor.t, by: e.label.anchor.by, edge: e };
+      });
+      return { edges: edges, all: all, map: map, matrix: matrixOf(L, grid) };
+    }
+    var stages = {};
+    for (var st = from; ; st += dir) { stages[st] = layout(layers[st].grid); if (st === to) { break; } }
+
+    // The arrows themselves, one per key, reused all the way through.
+    var shapes = {}, place = {};
+    function shapeFor(k) {
+      if (!shapes[k]) {
+        var ij = k.split(',');
+        shapes[k] = makeEdge(geo, Number(ij[0]), Number(ij[1]), 1);
+      }
+      return shapes[k];
+    }
+    function pose(k, ps) {
+      var e = shapeFor(k);
+      e.S = ps.S; e.E = ps.E;
+      place[k] = { t: ps.t, by: ps.by };
+    }
+    Object.keys(stages[from].map).forEach(function (k) { pose(k, stages[from].map[k]); });
+
+    // The timeline: for each step between neighbouring options, its money
+    // moves, then a settle into the next keyframe.
+    var phases = [];
+    for (var a = from; a !== to; a += dir) {
+      var b = a + dir, lo = Math.min(a, b);
+      var segs = lo === 0 ? mergeSegments(L) : rerouteSegments(L);
+      var order = dir > 0 ? segs : segs.slice().reverse();
+
+      // Arrows that appear during these steps but aren't on keyframe `a`
+      // are fitted in around it.
+      var here = stages[a], extra = {};
+      order.forEach(function (sg) {
+        [sg.before, sg.after].forEach(function (m) {
+          m.forEach(function (row, i) {
+            row.forEach(function (v, j) {
+              var k = ek(i, j);
+              if (v > 0 && !here.map[k]) { extra[k] = Math.max(extra[k] || 0, v); }
+            });
           });
         });
       });
-    });
-    var others = Object.keys(extra).map(function (k) {
-      var ij = k.split(',');
-      return makeEdge(geo, Number(ij[0]), Number(ij[1]), extra[k]);
-    });
-    assignPorts(others, geo, landing);
-    var everyArrow = landing.concat(others);
-    placeLabels(landing, taken, everyArrow);
-    placeLabels(others, taken, everyArrow);
-    everyArrow.forEach(function (e) { pos[ek(e.from, e.to)] = e.label; });
+      var visitors = Object.keys(extra).map(function (k) {
+        var ij = k.split(',');
+        return makeEdge(geo, Number(ij[0]), Number(ij[1]), extra[k]);
+      });
+      assignPorts(visitors, geo, here.edges);
+      var taken = nodeBoxes(geo);
+      here.edges.forEach(function (e) {
+        taken.push({ x1: e.label.x - e.width / 2 - 2, y1: e.label.y - 12, x2: e.label.x + e.width / 2 + 2, y2: e.label.y + 12 });
+      });
+      placeLabels(visitors, taken, here.edges.concat(visitors));
+      var visiting = {};
+      visitors.forEach(function (e) {
+        if (!e.label) { e.label = labelPoint(e, 0.5, 0); }
+        visiting[ek(e.from, e.to)] = { S: e.S, E: e.E, t: e.label.anchor.t, by: e.label.anchor.by };
+      });
 
-    // Arrows that aren't part of the move keep their amounts only if both
-    // options are calm enough to show every amount.
-    function calmLayer(grid) {
-      var list = assignPorts(edgesFor(L, geo, grid, -1, {}), geo);
-      return list.length <= 16 && placeLabels(list, nodeBoxes(geo));
+      order.forEach(function (sg) { phases.push({ kind: 'seg', seg: sg, dur: sg.dur, visiting: visiting }); });
+      phases.push({ kind: 'settle', stage: b, dur: SETTLE, last: b === to });
     }
-    var showAll = calmLayer(layers[from].grid) && calmLayer(layers[to].grid);
+    var total = phases.reduce(function (sum, ph) { return sum + ph.dur; }, 0);
+    var lastStart = total - SETTLE;
+
+    var showAll = Object.keys(stages).every(function (k) { return stages[k].all; });
+    var end = stages[to];
+
+    var pos = {};
+    function updatePos() {
+      Object.keys(place).forEach(function (k) { pos[k] = labelPoint(shapes[k], place[k].t, place[k].by); });
+    }
+    updatePos();
 
     var root = flowRoot(geo, 'Money flow, changing from ' + layers[from].name + ' to ' + layers[to].name);
     root.setAttribute('class', 'all-labels is-playing');
@@ -2881,29 +3108,112 @@ footer {
     var fxLayer = sv('g', {}, root);
     drawNodes(L, geo, -1, {}, nodeLayer);
 
-    var dir = to > from ? 1 : -1;
-    var order = dir > 0 ? segs : segs.slice().reverse();
-    var total = order.reduce(function (sum, s) { return sum + s.dur; }, 0);
-
-    var shapes = {};
-    everyArrow.forEach(function (e) { shapes[ek(e.from, e.to)] = e; });
-    anim = { geo: geo, people: people, pos: pos, shapes: shapes, raf: 0, start: 0, seg: -1,
+    anim = { geo: geo, people: people, pos: pos, shapes: shapes, raf: 0, start: 0, phase: -1,
              clipDefs: sv('defs', {}, root), goo: root.flowGoo,
              edgeLayer: edgeLayer, startLayer: startLayer, blobLayer: blobLayer, labelLayer: labelLayer, fxLayer: fxLayer };
+
+    // An arrow end slides round its circle rather than cutting across it.
+    function roundTo(P0, P1, centre, q) {
+      var a0 = Math.atan2(P0.y - centre.y, P0.x - centre.x), a1 = Math.atan2(P1.y - centre.y, P1.x - centre.x);
+      var d = a1 - a0;
+      while (d > Math.PI) { d -= Math.PI * 2; }
+      while (d < -Math.PI) { d += Math.PI * 2; }
+      var r = Math.sqrt((P0.x - centre.x) * (P0.x - centre.x) + (P0.y - centre.y) * (P0.y - centre.y));
+      return { x: centre.x + Math.cos(a0 + d * q) * r, y: centre.y + Math.sin(a0 + d * q) * r };
+    }
+
+    var settleFrom = null;
+    function enter(ph) {
+      if (ph.kind === 'seg') {
+        Object.keys(ph.visiting).forEach(function (k) { if (!place[k]) { pose(k, ph.visiting[k]); } });
+        tellStep(ph.seg, dir, people);
+      } else {
+        // Remember where everything is now; the settle slides from here.
+        settleFrom = {};
+        Object.keys(stages[ph.stage].map).forEach(function (k) {
+          var target = stages[ph.stage].map[k];
+          if (!place[k]) { pose(k, target); }
+          var e = shapes[k];
+          settleFrom[k] = { S: e.S, E: e.E, t: place[k].t, by: place[k].by };
+        });
+      }
+    }
+
+    // Skipping fast-forwards to the last settle rather than cutting to the
+    // end, so amounts and arrow ends still glide into place. Already in it:
+    // let it finish.
+    anim.skip = function () {
+      var now = performance.now();
+      if (!anim.start) { anim.start = now; }
+      if (now - anim.start < lastStart) {
+        anim.start = now - lastStart;
+        // Remember every arrow as it was at the tap, so the settle can carry
+        // it from there instead of snapping it.
+        var carry = {}, was = anim.lastF ? anim.lastF.edges : {};
+        Object.keys(was).forEach(function (k) {
+          var e = was[k];
+          carry[k] = { i: e.i, j: e.j, amount: e.amount, alpha: e.alpha * Math.min(1, e.draw) };
+        });
+        anim.carry = carry;
+      }
+    };
 
     function tick(now) {
       if (!anim) { return; }
       if (!anim.start) { anim.start = now; }
       var t = now - anim.start;
       if (t >= total) { finishAnim(); return; }
+
       var acc = 0, idx = 0;
-      while (idx < order.length - 1 && t >= acc + order[idx].dur) { acc += order[idx].dur; idx++; }
-      var seg = order[idx];
-      var local = Math.min(1, (t - acc) / seg.dur);
-      var p = dir > 0 ? local : 1 - local;
-      if (idx !== anim.seg) { anim.seg = idx; tellStep(seg, dir, people); }
-      var F = frameFrom(seg.before, showAll);
-      RENDER[seg.kind](seg, p, dir, F, pos);
+      while (idx < phases.length - 1 && t >= acc + phases[idx].dur) { acc += phases[idx].dur; idx++; }
+      var ph = phases[idx];
+      if (idx !== anim.phase) {
+        // A skip can jump several phases at once; the poses it passes over
+        // don't matter, only the one it lands in.
+        anim.phase = idx;
+        enter(ph);
+        updatePos();   // arrows that just appeared need a spot before this frame draws
+      }
+      var local = Math.min(1, (t - acc) / ph.dur), F;
+
+      if (ph.kind === 'seg') {
+        F = frameFrom(ph.seg.before, showAll);
+        RENDER[ph.seg.kind](ph.seg, dir > 0 ? local : 1 - local, dir, F, pos);
+      } else {
+        // The settle: every arrow end slides round its circle, and every
+        // amount along its arrow, to its pose on this keyframe.
+        var q = ease(local), target = stages[ph.stage];
+        Object.keys(settleFrom).forEach(function (k) {
+          var m = settleFrom[k], goal = target.map[k], e = shapes[k];
+          e.S = roundTo(m.S, goal.S, geo.spots[e.from], q);
+          e.E = roundTo(m.E, goal.E, geo.spots[e.to], q);
+          place[k] = { t: mix(m.t, goal.t, q), by: mix(m.by, goal.by, q) };
+        });
+        F = frameFrom(target.matrix, true);
+        Object.keys(F.edges).forEach(function (k) {
+          F.edges[k].label = !ph.last ? (showAll ? 1 : 0)
+            : showAll ? (end.all ? 1 : 1 - q) : (end.all ? q : 0);
+        });
+        if (ph.last && anim.carry) {
+          // Skipped: every amount reads its final value straight away; the
+          // arrows' thickness and fade, and where the boxes sit, carry on
+          // from the moment of the tap.
+          var carry = anim.carry;
+          Object.keys(F.edges).forEach(function (k) {
+            var e = F.edges[k], c = carry[k];
+            e.weight = c ? mix(c.amount, e.amount, q) : e.amount;
+            e.alpha = c ? mix(c.alpha, 1, q) : q;
+          });
+          Object.keys(carry).forEach(function (k) {
+            if (F.edges[k] || !shapes[k]) { return; }
+            var c = carry[k], e = F.edges[k] = freshEdge(c.i, c.j, 0, 0);
+            e.weight = c.amount * (1 - q);   // fading out, its amount already gone
+            e.alpha = c.alpha * (1 - q);
+          });
+        }
+      }
+      updatePos();
+      anim.lastF = F;
       drawFrame(F);
       anim.raf = requestAnimationFrame(tick);
     }
@@ -2924,6 +3234,13 @@ footer {
   }
 
   function selectLayer(i) {
+    if (i === flowState.layer) {
+      // Already on this option: the second click of a double-click skips
+      // the animation the first click started (see anim.skip).
+      if (anim && anim.skip) { anim.skip(); }
+      flowTabs.querySelector('[aria-selected="true"]').focus();
+      return;
+    }
     finishAnim();
     var from = flowState.layer;
     flowState.layer = i;
@@ -2956,16 +3273,17 @@ footer {
   }
 
   // Tapping a person isolates their arrows; tapping them again, or empty
-  // space, brings everyone back. While a transition plays, a tap skips it.
+  // space, brings everyone back. While a transition plays, a tap skips
+  // ahead to its final slide into place.
   flowCanvas.addEventListener('click', function (event) {
-    if (anim) { finishAnim(); return; }
+    if (anim) { anim.skip(); return; }
     pickNode(event.target);
   });
   flowCanvas.addEventListener('keydown', function (event) {
     if (event.key !== 'Enter' && event.key !== ' ') { return; }
     if (!event.target.closest || !event.target.closest('.node')) { return; }
     event.preventDefault();
-    if (anim) { finishAnim(); return; }
+    if (anim) { anim.skip(); return; }
     pickNode(event.target);
   });
 
