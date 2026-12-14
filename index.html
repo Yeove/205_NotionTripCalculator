@@ -2781,21 +2781,21 @@ footer {
           var mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
           [[k1, p1], [k2, p2]].forEach(function (one) {
             var e = F.edges[one[0]], at = one[1];
-            e.label = lift > 0 ? 0 : 1;
+            e.label = 1 - lift;   // crossfades into its bubble
             e.alpha = 1 - 0.5 * lift - 0.5 * fly;
             e.weight = e.amount * (1 - fly);
             if (lift > 0 && sink < 1) {
               F.bubbles.push({ x: mix(at.x, mid.x, fly), y: mix(at.y, mid.y, fly),
                                text: fly > 0 ? (dir > 0 ? minus(pr.amount) : plus(pr.amount)) : money.format(pr.amount / 100),
-                               cls: fly > 0 ? (dir > 0 ? 'out' : 'in') : '', alpha: 1 - sink,
-                               scale: 1 + 0.15 * Math.sin(Math.PI * lift) - 0.6 * sink });
+                               cls: fly > 0 ? (dir > 0 ? 'out' : 'in') : '', alpha: lift * (1 - sink),
+                               scale: 0.85 + 0.15 * lift + 0.15 * Math.sin(Math.PI * lift) - 0.6 * sink });
             }
           });
           return;
         }
         var ks = ek(pr.small[0], pr.small[1]), kb = ek(pr.big[0], pr.big[1]);
         var es = F.edges[ks], eb = F.edges[kb], ps = pos[ks], pb = pos[kb];
-        es.label = lift > 0 ? 0 : 1;
+        es.label = 1 - lift;   // crossfades into its bubble
         es.alpha = 1 - 0.5 * lift - 0.5 * fly;
         es.weight = es.amount * (1 - fly);
         eb.label = 1;
@@ -2807,8 +2807,8 @@ footer {
         if (lift > 0 && sink < 1) {
           F.bubbles.push({ x: mix(ps.x, pb.x, fly), y: mix(ps.y, pb.y, fly),
                            text: fly > 0 ? (dir > 0 ? minus(pr.amount) : plus(pr.amount)) : money.format(pr.amount / 100),
-                           cls: fly > 0 ? (dir > 0 ? 'out' : 'in') : '', alpha: 1 - sink,
-                           scale: 1 + 0.15 * Math.sin(Math.PI * lift) - 0.6 * sink });
+                           cls: fly > 0 ? (dir > 0 ? 'out' : 'in') : '', alpha: lift * (1 - sink),
+                           scale: 0.85 + 0.15 * lift + 0.15 * Math.sin(Math.PI * lift) - 0.6 * sink });
         }
       });
     },
@@ -2821,6 +2821,7 @@ footer {
       var lit = ease(span(p, 0.02, 0.3));
       var cut = ease(span(p, 0.3, 0.44)), fly = ease(span(p, 0.44, 0.7));
       var join = ease(span(p, 0.7, 0.79)), done = ease(span(p, 0.8, 0.99));
+      var appear = ease(span(p, 0.3, 0.37));   // bubbles fade and grow in rather than popping
       var roll = function (t) { return dir > 0 ? t : 1 - t; };
       var halo = Math.sin(Math.PI * span(p, 0, 0.56));
       var head = roll(lit) * (hops + COMET);
@@ -2847,12 +2848,12 @@ footer {
         // just cancels out and fades where it is.
         if (q === 0 && cut > 0 && join === 0) {
           F.bubbles.push({ x: mix(at.x, target.x, fly), y: mix(at.y, target.y - 24, fly) - 14 * Math.sin(Math.PI * fly),
-                           text: dir > 0 ? minus(x) : plus(x), cls: dir > 0 ? 'out' : 'in', alpha: 1,
-                           scale: 1 + 0.18 * Math.sin(Math.PI * cut) });
+                           text: dir > 0 ? minus(x) : plus(x), cls: dir > 0 ? 'out' : 'in', alpha: appear,
+                           scale: (0.8 + 0.2 * appear) * (1 + 0.18 * Math.sin(Math.PI * cut)) });
         } else if (q > 0 && cut > 0 && fly < 1) {
           F.bubbles.push({ x: at.x, y: at.y - 14 * cut - 10 * fly,
-                           text: dir > 0 ? minus(x) : plus(x), cls: dir > 0 ? 'out' : 'in', alpha: 1 - fly,
-                           scale: (1 + 0.18 * Math.sin(Math.PI * cut)) * (1 - 0.35 * fly) });
+                           text: dir > 0 ? minus(x) : plus(x), cls: dir > 0 ? 'out' : 'in', alpha: appear * (1 - fly),
+                           scale: (0.8 + 0.2 * appear) * (1 + 0.18 * Math.sin(Math.PI * cut)) * (1 - 0.35 * fly) });
         }
       }
 
@@ -2872,6 +2873,7 @@ footer {
     cycle: function (seg, p, dir, F, pos) {
       var path = seg.path, hops = path.length - 1, x = seg.amount;
       var lit = ease(span(p, 0.02, 0.36)), cut = ease(span(p, 0.4, 0.64)), fade = ease(span(p, 0.6, 0.85));
+      var appear = ease(span(p, 0.4, 0.47));
       var roll = dir > 0 ? lit : 1 - lit;
       var halo = Math.sin(Math.PI * span(p, 0, 0.85));
       for (var q = 0; q < hops; q++) {
@@ -2885,7 +2887,7 @@ footer {
         e.glow = { tone: 'bad', halo: halo, comet: lit > 0 && lit < 1 ? roll * (hops + COMET) - q : null };
         if (cut > 0 && fade < 1) {
           F.bubbles.push({ x: at.x, y: at.y - 22 * cut, text: minus(x), cls: 'out',
-                           alpha: 1 - fade, scale: 1 });
+                           alpha: appear * (1 - fade), scale: 0.8 + 0.2 * appear });
         }
       }
     },
@@ -3021,7 +3023,8 @@ footer {
   // How long the Option 1 ↔ 2 merge takes: set at the top of the file.
   var MERGE_MS = ((window.SETTINGS && +SETTINGS.mergeSeconds) || 3.4) * 1000;
 
-  var SETTLE = 520;   // ms for amounts and arrow ends to slide into their spots
+  var SETTLE = 520;
+  var SETTLE_LEAD = 320;   // ms a settle starts early, overlapping the money moving before it   // ms for amounts and arrow ends to slide into their spots
 
   /* ---------- the animation matrix ----------
      Every arrow is known by who pays whom (its key, "from,to"), on every
@@ -3114,7 +3117,8 @@ footer {
       order.forEach(function (sg) { phases.push({ kind: 'seg', seg: sg, dur: sg.dur, visiting: visiting }); });
       phases.push({ kind: 'settle', stage: b, dur: SETTLE, last: b === to });
     }
-    var total = phases.reduce(function (sum, ph) { return sum + ph.dur; }, 0);
+    var total = 0;
+    phases.forEach(function (ph) { ph.start = total; total += ph.dur; });
     var lastStart = total - SETTLE;
 
     var showAll = Object.keys(stages).every(function (k) { return stages[k].all; });
@@ -3136,7 +3140,7 @@ footer {
     var fxLayer = sv('g', {}, root);
     drawNodes(L, geo, -1, {}, nodeLayer);
 
-    anim = { geo: geo, people: people, pos: pos, shapes: shapes, raf: 0, start: 0, phase: -1,
+    anim = { geo: geo, people: people, pos: pos, shapes: shapes, raf: 0, start: 0, phase: -1, to: to,
              clipDefs: sv('defs', {}, root), goo: root.flowGoo,
              edgeLayer: edgeLayer, startLayer: startLayer, blobLayer: blobLayer, labelLayer: labelLayer, fxLayer: fxLayer };
 
@@ -3150,20 +3154,38 @@ footer {
       return { x: centre.x + Math.cos(a0 + d * q) * r, y: centre.y + Math.sin(a0 + d * q) * r };
     }
 
-    var settleFrom = null;
-    function enter(ph) {
+    // Remember where everything is when a settle begins; it slides from here.
+    function capture(ph, t) {
+      ph.from = {};
+      ph.capT = t;
+      Object.keys(stages[ph.stage].map).forEach(function (k) {
+        var target = stages[ph.stage].map[k];
+        if (!place[k]) { pose(k, target); }
+        var e = shapes[k];
+        ph.from[k] = { S: e.S, E: e.E, t: place[k].t, by: place[k].by };
+      });
+    }
+    // Slide every arrow end round its circle, and every amount along its
+    // arrow, toward this settle's keyframe. Eased from wherever the slide
+    // began to the settle's end, so starting early just makes it longer
+    // and gentler.
+    function slide(ph, t) {
+      var q = ease(Math.min(1, (t - ph.capT) / Math.max(1, ph.start + ph.dur - ph.capT)));
+      var target = stages[ph.stage];
+      Object.keys(ph.from).forEach(function (k) {
+        var m = ph.from[k], goal = target.map[k], e = shapes[k];
+        e.S = roundTo(m.S, goal.S, geo.spots[e.from], q);
+        e.E = roundTo(m.E, goal.E, geo.spots[e.to], q);
+        place[k] = { t: mix(m.t, goal.t, q), by: mix(m.by, goal.by, q) };
+      });
+      return q;
+    }
+    function enter(ph, t) {
       if (ph.kind === 'seg') {
         Object.keys(ph.visiting).forEach(function (k) { if (!place[k]) { pose(k, ph.visiting[k]); } });
         tellStep(ph.seg, dir, people);
-      } else {
-        // Remember where everything is now; the settle slides from here.
-        settleFrom = {};
-        Object.keys(stages[ph.stage].map).forEach(function (k) {
-          var target = stages[ph.stage].map[k];
-          if (!place[k]) { pose(k, target); }
-          var e = shapes[k];
-          settleFrom[k] = { S: e.S, E: e.E, t: place[k].t, by: place[k].by };
-        });
+      } else if (!ph.from) {
+        capture(ph, t);
       }
     }
 
@@ -3199,24 +3221,24 @@ footer {
         // A skip can jump several phases at once; the poses it passes over
         // don't matter, only the one it lands in.
         anim.phase = idx;
-        enter(ph);
+        enter(ph, t);
         updatePos();   // arrows that just appeared need a spot before this frame draws
       }
       var local = Math.min(1, (t - acc) / ph.dur), F;
 
       if (ph.kind === 'seg') {
+        // The next settle starts sliding things into place a little before
+        // this step's money has finished moving, so the two blend.
+        var next = phases[idx + 1];
+        if (next && next.kind === 'settle' && t >= next.start - SETTLE_LEAD) {
+          if (!next.from) { capture(next, t); updatePos(); }
+          slide(next, t);
+          updatePos();
+        }
         F = frameFrom(ph.seg.before, showAll);
         RENDER[ph.seg.kind](ph.seg, dir > 0 ? local : 1 - local, dir, F, pos);
       } else {
-        // The settle: every arrow end slides round its circle, and every
-        // amount along its arrow, to its pose on this keyframe.
-        var q = ease(local), target = stages[ph.stage];
-        Object.keys(settleFrom).forEach(function (k) {
-          var m = settleFrom[k], goal = target.map[k], e = shapes[k];
-          e.S = roundTo(m.S, goal.S, geo.spots[e.from], q);
-          e.E = roundTo(m.E, goal.E, geo.spots[e.to], q);
-          place[k] = { t: mix(m.t, goal.t, q), by: mix(m.by, goal.by, q) };
-        });
+        var q = slide(ph, t), target = stages[ph.stage];
         F = frameFrom(target.matrix, true);
         Object.keys(F.edges).forEach(function (k) {
           F.edges[k].label = !ph.last ? (showAll ? 1 : 0)
@@ -3257,7 +3279,11 @@ footer {
 
   function finishAnim() {
     if (!anim) { return; }
+    var landed = anim.to, next = anim.next;
     stopAnim();
+    // Another option was picked while this one played: carry straight on
+    // to it from here, rather than stopping first.
+    if (next != null && next !== landed && animateFlow(landed, next)) { return; }
     drawFlow();
   }
 
@@ -3269,11 +3295,16 @@ footer {
       flowTabs.querySelector('[aria-selected="true"]').focus();
       return;
     }
-    finishAnim();
     var from = flowState.layer;
     flowState.layer = i;
     paintTabs();
     flowTabs.querySelector('[aria-selected="true"]').focus();
+    if (anim) {
+      // Mid-animation: glide this one into place, then carry on to `i`.
+      anim.next = i;
+      if (anim.skip) { anim.skip(); }
+      return;
+    }
     if (i !== from && !animateFlow(from, i)) { drawFlow(); }
   }
 
