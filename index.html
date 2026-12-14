@@ -8,7 +8,12 @@ var SETTINGS = {
   // How far each money amount sits from the centre of the circle of the
   // person paying, in pixels. Every amount from one person sits on a ring
   // this far out; a ring only moves further out if something is in the way.
-  bubbleDistance: 44
+  bubbleDistance: 44,
+
+  // How long, in seconds, the animation between Option 1 and Option 2
+  // takes: each pair's smaller amount lifting off, travelling to the larger
+  // one and coming off it.
+  mergeSeconds: 3.4
 };
 </script>
 <meta charset="UTF-8" />
@@ -2659,7 +2664,7 @@ footer {
       }
     }
     if (!pairs.length) { return []; }
-    return [{ kind: 'merge', pairs: pairs, before: one, after: matrixOf(L, L.pairs), dur: 1900 }];
+    return [{ kind: 'merge', pairs: pairs, before: one, after: matrixOf(L, L.pairs), dur: MERGE_MS }];
   }
 
   function findCycle(C) {
@@ -3012,6 +3017,9 @@ footer {
       sv('text', { x: 0, y: 4, 'text-anchor': 'middle' }, g).textContent = b.text;
     });
   }
+
+  // How long the Option 1 ↔ 2 merge takes: set at the top of the file.
+  var MERGE_MS = ((window.SETTINGS && +SETTINGS.mergeSeconds) || 3.4) * 1000;
 
   var SETTLE = 520;   // ms for amounts and arrow ends to slide into their spots
 
