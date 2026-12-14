@@ -805,9 +805,7 @@ button.btn:active { transform: translateY(1px); }
 .flow svg.is-playing { cursor: pointer; }
 .flow .halo { fill: none; stroke-linecap: round; }
 .flow .halo.bad  { stroke: var(--danger); }
-.flow .halo.good { stroke: var(--owed); }
 .flow .edge path.halo.bad  { stroke: var(--danger); }
-.flow .edge path.halo.good { stroke: var(--owed); }
 .flow .edge path.comet { stroke: #FFFFFF; opacity: .9; }
 .flow .bubble rect { fill: var(--card); stroke: var(--field-line); stroke-width: 1.5; }
 .flow .bubble text { font-family: var(--mono); font-size: 12px; font-weight: 700; fill: var(--ink); }
@@ -2623,7 +2621,8 @@ footer {
      Tapping the chart, or another tab, skips to the end.                  */
 
   var anim = null;
-  var COMET = 0.38;   // length of the rolling highlight, as a share of its arrow
+  var COMET = 0.38;
+  var ROUTE_SPAN = 0.8;   // a reroute step now ends once the money lands (it used to go on to a green highlight)   // length of the rolling highlight, as a share of its arrow
 
   // The motion of a critically damped spring: starts from rest, picks up
   // speed quickly, then eases out exponentially and lands exactly on its
@@ -2749,7 +2748,9 @@ footer {
     if (!sameM(C, G)) { steps.push({ kind: 'morph', before: copyM(C), after: copyM(G) }); }
 
     var each = steps.length > 3 ? Math.max(1500, 8000 / steps.length) : 2700;
-    steps.forEach(function (s) { s.dur = s.kind === 'morph' ? 900 : each; });
+    steps.forEach(function (s) {
+      s.dur = s.kind === 'morph' ? 900 : s.kind === 'route' ? each * ROUTE_SPAN : each;
+    });
     return steps;
   }
 
@@ -2816,11 +2817,15 @@ footer {
     // Light up the roundabout route, take the amount off each arrow on it,
     // carry it over to the direct arrow, then light that up.
     route: function (seg, p, dir, F, pos) {
+      // The step used to end with the direct route lighting up green; that's
+      // gone, so the step is shorter (ROUTE_SPAN) and runs only to where
+      // the money has landed.
+      p *= ROUTE_SPAN;
       var path = seg.path, hops = path.length - 1, x = seg.amount;
       var dk = ek(path[0], path[hops]);
       var lit = ease(span(p, 0.02, 0.3));
       var cut = ease(span(p, 0.3, 0.44)), fly = ease(span(p, 0.44, 0.7));
-      var join = ease(span(p, 0.7, 0.79)), done = ease(span(p, 0.8, 0.99));
+      var join = ease(span(p, 0.7, 0.79));
       var appear = ease(span(p, 0.3, 0.37));   // bubbles fade and grow in rather than popping
       var roll = function (t) { return dir > 0 ? t : 1 - t; };
       var halo = Math.sin(Math.PI * span(p, 0, 0.56));
@@ -2862,7 +2867,7 @@ footer {
       d.weight = d.amount + x * join;
       d.amount += join > 0 ? x : 0;   // jumps up as the bubble lands
       d.pulse = Math.sin(Math.PI * join);
-      d.glow = { tone: 'good', halo: Math.sin(Math.PI * done), comet: done > 0 && done < 1 ? roll(done) * (1 + COMET) : null };
+      d.glow = null;   // only the roundabout route lights up (red); the direct one doesn't
       if (join > 0 && join < 1) {
         F.bubbles.push({ x: target.x, y: target.y - 24 * (1 - join), text: dir > 0 ? plus(x) : minus(x),
                          cls: dir > 0 ? 'in' : 'out', alpha: 1 - join, scale: 1.15 - 0.55 * join });
