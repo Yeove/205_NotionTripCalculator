@@ -2794,8 +2794,10 @@ footer {
         es.alpha = 1 - 0.5 * lift - 0.5 * fly;
         es.weight = es.amount * (1 - fly);
         eb.label = 1;
-        eb.amount -= pr.amount * sink;
-        eb.weight = eb.amount;
+        // The number changes in one step when the bubble lands; only the
+        // arrow's thickness eases.
+        eb.weight = eb.amount - pr.amount * sink;
+        eb.amount -= sink > 0 ? pr.amount : 0;
         eb.pulse = Math.sin(Math.PI * sink);
         if (lift > 0 && sink < 1) {
           F.bubbles.push({ x: mix(ps.x, pb.x, fly), y: mix(ps.y, pb.y, fly),
@@ -2827,8 +2829,10 @@ footer {
         var k = ek(path[q], path[q + 1]), e = F.edges[k], at = pos[k];
         var start = e.amount;
         e.label = 1;
-        e.amount = start - x * cut;
-        e.weight = e.amount;
+        // The amount drops to its new value the moment the bubble comes
+        // off; only the arrow's thickness eases down.
+        e.amount = cut > 0 ? start - x : start;
+        e.weight = start - x * cut;
         e.pulse = Math.sin(Math.PI * cut);
         if (start - x <= 0) { e.alpha = 1 - fly; e.label = 1 - fly; }
         e.glow = { tone: 'bad', halo: halo, comet: lit > 0 && lit < 1 ? head - q : null };
@@ -2849,8 +2853,8 @@ footer {
 
       if (fresh) { d.draw = fly; }
       d.label = fresh ? join : 1;
-      d.amount += x * join;
-      d.weight = d.amount;
+      d.weight = d.amount + x * join;
+      d.amount += join > 0 ? x : 0;   // jumps up as the bubble lands
       d.pulse = Math.sin(Math.PI * join);
       d.glow = { tone: 'good', halo: Math.sin(Math.PI * done), comet: done > 0 && done < 1 ? roll(done) * (1 + COMET) : null };
       if (join > 0 && join < 1) {
@@ -2869,8 +2873,8 @@ footer {
         var k = ek(path[q], path[q + 1]), e = F.edges[k], at = pos[k];
         var start = e.amount;
         e.label = 1;
-        e.amount = start - x * cut;
-        e.weight = e.amount;
+        e.amount = cut > 0 ? start - x : start;   // in one step, as the bubble comes off
+        e.weight = start - x * cut;
         e.pulse = Math.sin(Math.PI * cut);
         if (start - x <= 0) { e.alpha = 1 - fade; e.label = 1 - fade; }
         e.glow = { tone: 'bad', halo: halo, comet: lit > 0 && lit < 1 ? roll * (hops + COMET) - q : null };
@@ -2889,8 +2893,8 @@ footer {
           if (!from && !to) { return; }
           var e = F.edges[k] || (F.edges[k] = freshEdge(i, j, 0, 1));
           e.label = 1;
-          e.amount = mix(from, to, t);
-          e.weight = e.amount;
+          e.weight = mix(from, to, t);
+          e.amount = t < 0.5 ? from : to;   // the number switches once, halfway
           e.alpha = !from ? t : !to ? 1 - t : 1;
         });
       });
