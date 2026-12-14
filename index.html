@@ -2088,15 +2088,13 @@ footer {
   // The curve and arrowhead for one arrow at a given weight. `full` runs
   // all the way to the tip, for highlights laid over the whole arrow.
   function arrowPath(geo, e, amount) {
-    var A = e.A, B = e.B, Cx = e.bow.cx, Cy = e.bow.cy, gap = geo.nodeR + 3;
-    var sx = Cx - A.x, sy = Cy - A.y, sl = Math.sqrt(sx * sx + sy * sy);
-    var tx = B.x - Cx, ty = B.y - Cy, tl = Math.sqrt(tx * tx + ty * ty);
-    sx /= sl; sy /= sl; tx /= tl; ty /= tl;
+    var Cx = e.bow.cx, Cy = e.bow.cy;
+    var S = e.S, tip = e.E;
+    var tx = tip.x - Cx, ty = tip.y - Cy, tl = Math.sqrt(tx * tx + ty * ty) || 1;
+    tx /= tl; ty /= tl;
 
     var width = 1.5 + 4.5 * Math.sqrt(Math.max(0, amount) / geo.biggest);
     var head = 7 + width * 1.3;
-    var S = { x: A.x + sx * gap, y: A.y + sy * gap };
-    var tip = { x: B.x - tx * gap, y: B.y - ty * gap };
     var stop = { x: tip.x - tx * head * 0.7, y: tip.y - ty * head * 0.7 };
     var curve = 'M' + S.x.toFixed(1) + ' ' + S.y.toFixed(1) + ' Q' + Cx.toFixed(1) + ' ' + Cy.toFixed(1) + ' ';
     var bx = tip.x - tx * head, by = tip.y - ty * head, half = head * 0.55;
@@ -2107,6 +2105,51 @@ footer {
       points: [tip.x, tip.y, bx + ty * half, by - tx * half, bx - ty * half, by + tx * half]
         .map(function (v) { return v.toFixed(1); }).join(' ')
     };
+  }
+
+  // Where arrows meet a circle. Each end starts at the angle its curve
+  // naturally points, then the ends around one person are pushed apart
+  // until none overlap, so incoming arrowheads and outgoing lines each get
+  // their own spot on the circle. Ends in `fixed` (already placed) stay put
+  // and the others make room around them.
+  function assignPorts(list, geo, fixed) {
+    var R = geo.nodeR + 3, ends = {};
+    function add(e, which, pinned) {
+      var node = which === 'S' ? e.from : e.to, spot = geo.spots[node];
+      var ang = pinned
+        ? Math.atan2(e[which].y - spot.y, e[which].x - spot.x)
+        : Math.atan2(e.bow.cy - spot.y, e.bow.cx - spot.x);
+      var w = 1.5 + 4.5 * Math.sqrt(Math.max(0, e.amount) / geo.biggest);
+      var size = which === 'E' ? (7 + w * 1.3) * 1.1 : w;   // an arrowhead is wider than its line
+      (ends[node] = ends[node] || []).push({ e: e, which: which, ang: ang, size: size, pinned: pinned });
+    }
+    (fixed || []).forEach(function (e) { add(e, 'S', true); add(e, 'E', true); });
+    list.forEach(function (e) { add(e, 'S', false); add(e, 'E', false); });
+
+    Object.keys(ends).forEach(function (node) {
+      var spot = geo.spots[node], arr = ends[node].sort(function (a, b) { return a.ang - b.ang; });
+      var n = arr.length, TAU = Math.PI * 2;
+      for (var pass = 0; n > 1 && pass < 80; pass++) {
+        var moved = false;
+        for (var i = 0; i < n; i++) {
+          var a = arr[i], b = arr[(i + 1) % n];
+          var diff = b.ang - a.ang + (i === n - 1 ? TAU : 0);
+          var need = Math.min(((a.size + b.size) / 2 + 5) / R, (TAU / n) * 0.95);
+          if (diff >= need - 1e-4 || (a.pinned && b.pinned)) { continue; }
+          var push = need - diff;
+          if (a.pinned) { b.ang += push; }
+          else if (b.pinned) { a.ang -= push; }
+          else { a.ang -= push / 2; b.ang += push / 2; }
+          moved = true;
+        }
+        if (!moved) { break; }
+      }
+      arr.forEach(function (end) {
+        if (end.pinned) { return; }
+        end.e[end.which] = { x: spot.x + Math.cos(end.ang) * R, y: spot.y + Math.sin(end.ang) * R };
+      });
+    });
+    return list;
   }
 
   // A point on the arrow exactly as it is drawn.
@@ -2152,7 +2195,8 @@ footer {
     list.slice().sort(function (a, b) { return b.amount - a.amount; }).forEach(function (e) {
       var best = null;
       var steps = [0.5, 0.44, 0.56, 0.38, 0.62, 0.32, 0.68, 0.26, 0.74, 0.2, 0.8, 0.15, 0.85];
-      [0, 16, -16, 24, -24].forEach(function (off) {
+      // Beside the line only as far as the blob can still bridge the gap.
+      [0, 14, -14].forEach(function (off) {
         steps.forEach(function (t) {
           var at = along(e, t), anchor = { x: at.x, y: at.y, t: t, off: !!off };
           if (off) {
@@ -2168,7 +2212,7 @@ footer {
           });
           if (blocked) { return; }
           // Crossing another arrow costs far more than drifting along its own.
-          var cost = crossings(box, e) * 10 + Math.abs(t - 0.5) * 6 + Math.abs(off) * 0.12;
+          var cost = crossings(box, e) * 10 + Math.abs(t - 0.5) * 6 + Math.abs(off) * 0.2;
           if (!best || cost < best.cost) {
             at.anchor = anchor;
             best = { cost: cost, at: at, box: box };
@@ -2321,7 +2365,7 @@ footer {
     // If a layer is too busy for every amount to sit cleanly, amounts show
     // only for the person picked.
     var touching = {};
-    var edges = edgesFor(L, geo, grid, focus, touching);
+    var edges = assignPorts(edgesFor(L, geo, grid, focus, touching), geo);
     var allLabels = edges.length <= 16 && placeLabels(edges, nodeBoxes(geo));
     if (!allLabels) {
       edges.forEach(function (e) { e.label = null; });
@@ -2796,7 +2840,7 @@ footer {
     // nothing jumps at the end; arrows that only exist along the way fit
     // in around them.
     var taken = nodeBoxes(geo);
-    var landing = edgesFor(L, geo, layers[to].grid, -1, {});
+    var landing = assignPorts(edgesFor(L, geo, layers[to].grid, -1, {}), geo);
     var pos = {}, extra = {};
     landing.forEach(function (e) { pos[ek(e.from, e.to)] = true; });
     segs.forEach(function (s) {
@@ -2813,6 +2857,7 @@ footer {
       var ij = k.split(',');
       return makeEdge(geo, Number(ij[0]), Number(ij[1]), extra[k]);
     });
+    assignPorts(others, geo, landing);
     var everyArrow = landing.concat(others);
     placeLabels(landing, taken, everyArrow);
     placeLabels(others, taken, everyArrow);
@@ -2821,7 +2866,7 @@ footer {
     // Arrows that aren't part of the move keep their amounts only if both
     // options are calm enough to show every amount.
     function calmLayer(grid) {
-      var list = edgesFor(L, geo, grid, -1, {});
+      var list = assignPorts(edgesFor(L, geo, grid, -1, {}), geo);
       return list.length <= 16 && placeLabels(list, nodeBoxes(geo));
     }
     var showAll = calmLayer(layers[from].grid) && calmLayer(layers[to].grid);
@@ -2840,7 +2885,9 @@ footer {
     var order = dir > 0 ? segs : segs.slice().reverse();
     var total = order.reduce(function (sum, s) { return sum + s.dur; }, 0);
 
-    anim = { geo: geo, people: people, pos: pos, shapes: {}, raf: 0, start: 0, seg: -1,
+    var shapes = {};
+    everyArrow.forEach(function (e) { shapes[ek(e.from, e.to)] = e; });
+    anim = { geo: geo, people: people, pos: pos, shapes: shapes, raf: 0, start: 0, seg: -1,
              clipDefs: sv('defs', {}, root), goo: root.flowGoo,
              edgeLayer: edgeLayer, startLayer: startLayer, blobLayer: blobLayer, labelLayer: labelLayer, fxLayer: fxLayer };
 
